@@ -25,7 +25,12 @@ public class Worker implements Runnable {
 
     static final int NFS_CHUNK = 16384;   // smaller than albumX10's 32K — KVM heap
     static final int HTTP_CHUNK = 2048;
-    static final int PROBE_LEN = 16384;   // EXIF date/thumb live in the first 16KB
+    static final int PROBE_LEN = 4096;    // EXIF date lives in the TIFF
+                                         // header near the front; 4KB
+                                         // covers it (was 16KB — the
+                                         // extra I/O doubled scan time)
+    static final int PROBE_LEN_MAX = 16384;  // fallback when the IFD
+                                             // chain points deeper
     static final int SCAN_DEPTH = 6;
     // No fixed file cap any more: the scan is bounded by available heap
     // (KVM is 3MB) and stops gracefully when memory runs low. This is
@@ -36,7 +41,7 @@ public class Worker implements Runnable {
 
     private ElmUploader app;
     private int mode;
-    private byte[] probeBuf = new byte[PROBE_LEN];
+    private byte[] probeBuf = new byte[PROBE_LEN_MAX];
     private boolean lowMemory = false;
     private int exifCount = 0;
     private int jpegs = 0;
@@ -243,8 +248,10 @@ public class Worker implements Runnable {
         grid.dataReady();
     }
 
-    /** Newest-first sort — quicksort on an index permutation (an
-     *  insertion sort would take ~10s+ on the KVM at 5k files). */
+    /** Newest-first sort — quicksort on an index permutation, then a
+     *  single permutation apply (the old version rebuilt three parallel
+     *  collections per sort, which churned the 3MB KVM heap at 2k+
+     *  files — and the scan sorts twice). */
     private static void sortNewestFirst(Vector paths, LongList sizes, LongList dates) {
         int n = paths.size();
         if (n < 2) return;
@@ -253,21 +260,21 @@ public class Worker implements Runnable {
             order[i] = i;
         }
         quicksort(order, dates, 0, n - 1);
-        Vector newPaths = new Vector();
-        LongList newSizes = new LongList();
-        LongList newDates = new LongList();
+
+        // permutation apply: one temp pass, then write back in place —
+        // no Vector removal/rebuild (which was O(n) allocs + copies)
+        Object[] sortedPaths = new Object[n];
+        LongList sortedSizes = new LongList(n);
+        LongList sortedDates = new LongList(n);
         for (int i = 0; i < n; i++) {
-            newPaths.addElement(paths.elementAt(order[i]));
-            newSizes.add(sizes.get(order[i]));
-            newDates.add(dates.get(order[i]));
+            sortedPaths[i] = paths.elementAt(order[i]);
+            sortedSizes.add(sizes.get(order[i]));
+            sortedDates.add(dates.get(order[i]));
         }
-        paths.removeAllElements();
         for (int i = 0; i < n; i++) {
-            paths.addElement(newPaths.elementAt(i));
-        }
-        for (int i = 0; i < n; i++) {
-            sizes.set(i, newSizes.get(i));
-            dates.set(i, newDates.get(i));
+            paths.setElementAt(sortedPaths[i], i);
+            sizes.set(i, sortedSizes.get(i));
+            dates.set(i, sortedDates.get(i));
         }
     }
 
@@ -441,21 +448,27 @@ public class Worker implements Runnable {
             int want = PROBE_LEN;
             if (size < want) want = (int) size;
             in = fc.openInputStream();
-            int filled = 0;
-            while (filled < want) {
-                int n = in.read(probeBuf, filled, want - filled);
-                if (n == -1) break;
-                filled += n;
-            }
+            int filled = readFully(in, probeBuf, want);
             if (filled == 0) {
                 return -1;
             }
-            if (filled == PROBE_LEN) {
-                return ExifThumb.extractDate(probeBuf);
+            long d = ExifThumb.extractDate(filled == probeBuf.length
+                    ? probeBuf : trimmed(probeBuf, filled));
+            if (d > 0) {
+                return d;
             }
-            byte[] tmp = new byte[filled];
-            System.arraycopy(probeBuf, 0, tmp, 0, filled);
-            return ExifThumb.extractDate(tmp);
+            // no date in the first 4KB — some cameras put the Exif IFD
+            // deeper; retry once with the full 16KB before giving up
+            if (size > PROBE_LEN && filled == PROBE_LEN) {
+                int want2 = PROBE_LEN_MAX;
+                if (size < want2) want2 = (int) size;
+                filled = readFully(in, probeBuf, want2);
+                if (filled > PROBE_LEN) {
+                    return ExifThumb.extractDate(filled == probeBuf.length
+                            ? probeBuf : trimmed(probeBuf, filled));
+                }
+            }
+            return -1;
         } catch (Throwable t) {
             Log.add("scan: exif probe error - " + Log.describe(t));
         } finally {
@@ -468,6 +481,23 @@ public class Worker implements Runnable {
             closeQuietly(fc);
         }
         return -1;
+    }
+
+    /** Reads up to `want` bytes into buf; returns bytes read. */
+    private static int readFully(InputStream in, byte[] buf, int want) throws IOException {
+        int filled = 0;
+        while (filled < want) {
+            int n = in.read(buf, filled, want - filled);
+            if (n == -1) break;
+            filled += n;
+        }
+        return filled;
+    }
+
+    private static byte[] trimmed(byte[] buf, int len) {
+        byte[] tmp = new byte[len];
+        System.arraycopy(buf, 0, tmp, 0, len);
+        return tmp;
     }
 
     private static void closeQuietly(FileConnection fc) {
@@ -615,12 +645,12 @@ public class Worker implements Runnable {
 
             if (result == 0) {
                 ok++;
-                sent.addElement(marker);
+                app.addSentMarker(marker);
                 Log.add("upload: ok " + name);
             } else if (result == 1) {
                 // duplicate on server (same name+size) — count as sent
                 ok++;
-                sent.addElement(marker);
+                app.addSentMarker(marker);
                 Log.add("upload: duplicate on server, skipped " + name);
             }
         }
@@ -636,6 +666,7 @@ public class Worker implements Runnable {
     private int uploadNfsFile(NfsClient nfs, byte[] rootHandle, String path,
                               String name, long totalBytes, long dateMillis,
                               int index, int count) throws IOException {
+        int lastPct = -1;
 
         Calendar cal = Calendar.getInstance();
         cal.setTime(new Date(dateMillis));
@@ -657,7 +688,7 @@ public class Worker implements Runnable {
         }
 
         byte[] fileHandle = nfs.create(dayHandle, name);
-
+        boolean committed = false;
         FileConnection fc = null;
         InputStream in = null;
         try {
@@ -680,10 +711,17 @@ public class Worker implements Runnable {
                 }
                 nfs.write(fileHandle, offset, writeData, writeData.length);
                 offset += n;
+                // throttle UI updates: a Runnable + repaint per 16KB chunk
+                // janks the KVM event thread; only report percent changes
                 int pct = totalBytes > 0 ? (int) ((offset * 100) / totalBytes) : 100;
-                app.uploadProgress(index, count, name, pct, offset, totalBytes);
+                if (pct != lastPct || offset == totalBytes) {
+                    app.uploadProgress(index, count, name, pct, offset, totalBytes);
+                    lastPct = pct;
+                }
                 n = in.read(buf);
             }
+            nfs.commit(fileHandle);
+            committed = true;
         } finally {
             if (in != null) {
                 try {
@@ -692,9 +730,15 @@ public class Worker implements Runnable {
                 }
             }
             closeQuietly(fc);
+            if (!committed) {
+                // a failed WRITE must not leave the file open on the
+                // server — best-effort commit, never masks the error
+                try {
+                    nfs.commit(fileHandle);
+                } catch (Throwable t) {
+                }
+            }
         }
-
-        nfs.commit(fileHandle);
         return 0;
     }
 
@@ -775,7 +819,7 @@ public class Worker implements Runnable {
             try {
                 if (uploadHttpFile(cfg.httpUrl, path, name, size, c, chosen.length)) {
                     ok++;
-                    sent.addElement(marker);
+                    app.addSentMarker(marker);
                 } else {
                     failed++;
                 }

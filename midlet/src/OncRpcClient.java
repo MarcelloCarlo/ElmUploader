@@ -29,6 +29,7 @@ public class OncRpcClient {
     private DataInputStream mIn;
     private DataOutputStream mOut;
     private int mXid;
+    private Watchdog mWatchdog;
 
     // AUTH_SYS credentials — NFS v3 has no username/password; the numeric
     // uid/gid plus this machine name are what the server sees.
@@ -61,7 +62,8 @@ public class OncRpcClient {
         mOut = new DataOutputStream(mSocket.openOutputStream());
         mXid = (int) (System.currentTimeMillis() & 0x7FFFFFFF);
         lastActivity = System.currentTimeMillis();
-        Thread t = new Thread(new Watchdog(this));
+        mWatchdog = new Watchdog(this);
+        Thread t = new Thread(mWatchdog);
         t.start();
     }
 
@@ -187,6 +189,10 @@ public class OncRpcClient {
         mSocket = null;
         mIn = null;
         mOut = null;
+        if (mWatchdog != null) {
+            mWatchdog.stopWatchdog();   // don't leave the thread polling
+            mWatchdog = null;
+        }
     }
 
     /**
@@ -227,19 +233,24 @@ public class OncRpcClient {
      */
     private static class Watchdog implements Runnable {
         private OncRpcClient owner;
+        private volatile boolean stopped = false;
 
         Watchdog(OncRpcClient owner) {
             this.owner = owner;
         }
 
+        void stopWatchdog() {
+            stopped = true;
+        }
+
         public void run() {
-            while (owner.mSocket != null) {
+            while (!stopped && owner.mSocket != null) {
                 try {
                     Thread.sleep(1000);
                 } catch (InterruptedException e) {
                     return;
                 }
-                if (owner.mSocket == null) {
+                if (stopped || owner.mSocket == null) {
                     return;
                 }
                 if (System.currentTimeMillis() - owner.lastActivity

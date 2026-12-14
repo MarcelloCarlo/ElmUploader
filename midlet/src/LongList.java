@@ -7,6 +7,15 @@ public class LongList {
     private long[] data = new long[16];
     private int size;
 
+    public LongList() {
+    }
+
+    /** Pre-sized constructor (avoids repeated grow-copies when the
+     *  final size is known, e.g. the sort's temp lists). */
+    public LongList(int capacity) {
+        data = new long[capacity < 1 ? 1 : capacity];
+    }
+
     public void add(long v) {
         if (size == data.length) {
             long[] nd = new long[data.length * 2];

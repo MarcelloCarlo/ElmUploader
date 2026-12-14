@@ -1,3 +1,4 @@
+import java.util.Hashtable;
 import java.util.Vector;
 
 import javax.microedition.io.PushRegistry;
@@ -88,6 +89,10 @@ public class ElmUploader extends MIDlet implements CommandListener {
     private Vector sent = new Vector();
     private LongList sizes = new LongList();
     private LongList dates = new LongList();
+    /** Marker lookup set — rebuilt whenever the sent list changes.
+     *  isMarkerSent ran a linear scan per call (4M compares at 2k files);
+     *  the Hashtable makes it O(1). */
+    private Hashtable sentSet = new Hashtable();
 
     // ------------------------------------------------------------------
     // MIDlet lifecycle
@@ -133,6 +138,9 @@ public class ElmUploader extends MIDlet implements CommandListener {
         }
         if (watcher != null) {
             watcher.stop();
+        }
+        if (debugServer != null) {
+            debugServer.stop();   // release the port before the AMS kills us
         }
     }
 
@@ -247,6 +255,7 @@ public class ElmUploader extends MIDlet implements CommandListener {
 
     private void loadSentList() {
         sent.removeAllElements();
+        sentSet.clear();
         RecordStore rs = null;
         RecordEnumeration en = null;
         try {
@@ -269,6 +278,15 @@ public class ElmUploader extends MIDlet implements CommandListener {
             }
             closeQuietly(rs);
         }
+        rebuildSentSet();
+    }
+
+    /** Mirrors the sent Vector into the O(1) lookup set. */
+    private void rebuildSentSet() {
+        sentSet.clear();
+        for (int i = 0; i < sent.size(); i++) {
+            sentSet.put(sent.elementAt(i), Boolean.TRUE);
+        }
     }
 
     private void saveSentList() {
@@ -279,13 +297,31 @@ public class ElmUploader extends MIDlet implements CommandListener {
                 rs.addRecord(new byte[0], 0, 0);
             }
 
-            // collect IDs, delete every record except the config
+            // write the NEW marker chunks FIRST, then delete the old
+            // records — a crash mid-save must never lose the sent list
+            // (the old delete-then-write order could wipe everything)
+            int n = sent.size();
+            LongList newIds = new LongList();
+            StringBuffer sb = new StringBuffer(2048);
+            for (int i = 0; i < n; i++) {
+                sb.append((String) sent.elementAt(i));
+                if ((i + 1) % MARKERS_PER_RECORD != 0 && i < n - 1) {
+                    sb.append('\n');
+                }
+                if ((i + 1) % MARKERS_PER_RECORD == 0 || i == n - 1) {
+                    byte[] data = sb.toString().getBytes();
+                    newIds.add(rs.addRecord(data, 0, data.length));
+                    sb = new StringBuffer(2048);
+                }
+            }
+
+            // delete every OLD record (config + the chunks just written stay)
             LongList ids = new LongList();
             RecordEnumeration en = rs.enumerateRecords(null, null, false);
             try {
                 while (en.hasNextElement()) {
                     long id = en.nextRecordId();
-                    if (id != 1) {
+                    if (id != 1 && !containsLong(newIds, id)) {
                         ids.add(id);
                     }
                 }
@@ -298,27 +334,20 @@ public class ElmUploader extends MIDlet implements CommandListener {
                 } catch (RecordStoreException e) {
                 }
             }
-
-            // write the markers back in fresh chunks (IDs stay ascending,
-            // so load order is stable)
-            int n = sent.size();
-            StringBuffer sb = new StringBuffer(2048);
-            for (int i = 0; i < n; i++) {
-                sb.append((String) sent.elementAt(i));
-                if ((i + 1) % MARKERS_PER_RECORD != 0 && i < n - 1) {
-                    sb.append('\n');
-                }
-                if ((i + 1) % MARKERS_PER_RECORD == 0 || i == n - 1) {
-                    byte[] data = sb.toString().getBytes();
-                    rs.addRecord(data, 0, data.length);
-                    sb = new StringBuffer(2048);
-                }
-            }
         } catch (RecordStoreException e) {
             Log.add("rms: save markers failed - " + Log.describe(e));
         } finally {
             closeQuietly(rs);
         }
+    }
+
+    private static boolean containsLong(LongList list, long v) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == v) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void closeQuietly(RecordStore rs) {
@@ -393,6 +422,7 @@ public class ElmUploader extends MIDlet implements CommandListener {
                 display.setCurrent(grid);
             } else if (c == clearSentCmd) {
                 sent.removeAllElements();
+                rebuildSentSet();
                 saveSentList();
                 startWorker(Worker.SCAN);
                 display.setCurrent(grid);
@@ -833,6 +863,12 @@ public class ElmUploader extends MIDlet implements CommandListener {
         return sent;
     }
 
+    /** Worker adds an earned marker — keeps the O(1) lookup set in sync. */
+    void addSentMarker(String marker) {
+        sent.addElement(marker);
+        sentSet.put(marker, Boolean.TRUE);
+    }
+
     LongList getSizes() {
         return sizes;
     }
@@ -888,17 +924,9 @@ public class ElmUploader extends MIDlet implements CommandListener {
     }
 
     boolean isMarkerSent(String marker) {
-        // fast reject before the full compare — with 1.5k files this loop
-        // runs a lot
-        int len = marker.length();
-        for (int i = 0; i < sent.size(); i++) {
-            String m = (String) sent.elementAt(i);
-            if (m.length() == len && m.charAt(0) == marker.charAt(0)
-                    && m.equals(marker)) {
-                return true;
-            }
-        }
-        return false;
+        // O(1) via the lookup set (rebuilt on load/save; markers are
+        // only added by the worker between those points)
+        return sentSet.containsKey(marker);
     }
 
     /**

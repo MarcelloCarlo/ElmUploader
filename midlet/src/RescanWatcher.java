@@ -52,6 +52,10 @@ public class RescanWatcher implements Runnable {
     public void stop() {
         running = false;
         baseline = -1;
+        // wake the poll loop out of its interval sleep so the thread
+        // exits now, not up to 30s later (a lingering listing during
+        // AMS shutdown can throw a bare Error on this KVM)
+        poke();
     }
 
     /** Called after each full scan; -1 baseline means "wait for a scan". */

@@ -145,15 +145,17 @@ public class DebugServer implements Runnable {
                 } else {
                     writeStatusPage(server.app, out);
                 }
-                try {
-                    client.close();
-                } catch (IOException e) {
-                }
             } catch (IOException e) {
                 // client disconnected mid-stream; fine
             } catch (Throwable t) {
                 Log.add("debug: handler error - " + Log.describe(t));
             } finally {
+                // every path must close the socket — a leaked
+                // connection can wedge SE's profile
+                try {
+                    client.close();
+                } catch (Throwable t) {
+                }
                 server.handlerDone();
             }
         }
