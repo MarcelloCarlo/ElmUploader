@@ -151,7 +151,7 @@ public class ThumbLoader implements Runnable {
             if (fc != null) {
                 try {
                     fc.close();
-                } catch (IOException e) {
+                } catch (Exception e) {
                 }
             }
         }
