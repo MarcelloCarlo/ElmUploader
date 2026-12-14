@@ -69,8 +69,9 @@ phones can feed the same server:
 
 ```
 uploader/
-├── serve.py              Mac-side server: hosts the JAD/JAR for WiFi install
+├── serve.py              companion server: hosts the JAD/JAR for WiFi install
 │                         + receives HTTP-mode uploads into ./uploads/
+│                         (cross-platform: macOS, Linux, Windows)
 ├── uploads/              HTTP-mode upload destination
 ├── midlet/
 │   ├── src/              the app (one package-less class per file)
@@ -86,8 +87,11 @@ uploader/
 │   │   ├── XdrBuffer.java     XDR encode/decode
 │   │   └── LongList.java      growable long[] (no autoboxing on CLDC)
 │   ├── gen_stubs.py       compile-only MIDP/CLDC/JSR-75 API stubs
-│   ├── build.sh           full build (see below)
+│   ├── build.py           the build pipeline (cross-platform core)
+│   ├── build.sh           wrapper for macOS / Linux / Git Bash
+│   ├── build.ps1          wrapper for Windows PowerShell
 │   ├── VERSION            last-built version; bumped automatically
+│   ├── tools/             cached ECJ + ProGuard jars (auto-downloaded)
 │   └── bin/               ElmUploader.jad + ElmUploader.jar (built)
 └── test/
     ├── shim/              desktop Connector/SocketConnection + RMS shim
@@ -97,7 +101,9 @@ uploader/
 
 ## Building
 
-Requirements (once): `brew install openjdk proguard`
+Requirements (once): a JDK 11+ (e.g. [Temurin](https://adoptium.net)) and
+Python 3. ECJ and ProGuard are downloaded automatically into
+`midlet/tools/` on first build — no package manager needed.
 
 ```bash
 cd midlet
@@ -106,15 +112,28 @@ cd midlet
                               # port, NFS host, export path
 ```
 
+On Windows, either works too:
+
+```powershell
+cd midlet
+.\build.ps1                   # same args as build.sh
+# or, under Git Bash: ./build.sh
+```
+
+The pipeline lives in `build.py` (cross-platform); `build.sh` and
+`build.ps1` are thin wrappers around it. JDK lookup order:
+`JAVA_HOME`, `~/.jdks/*` (Windows/IntelliJ-style installs), Homebrew
+paths, then `PATH`.
+
 Why the toolchain looks odd:
 
-- **No MIDP SDK for modern Macs**, so `gen_stubs.py` generates a
+- **No MIDP SDK for modern machines**, so `gen_stubs.py` generates a
   compile-only stub jar of exactly the API surface used (the phone has
   the real classes at runtime).
 - **String concat must compile to `StringBuffer`** — the KVM has no
   `StringBuilder` — and generics/autoboxing must be rejected at compile
   time. That's ECJ (Eclipse batch compiler) at `-1.4` compliance, not
-  `javac` (which cannot emit CLDC-compatible concat). `build.sh` checks
+  `javac` (which cannot emit CLDC-compatible concat). The build checks
   the bytecode for stray `StringBuilder` references and fails if found.
 - **CLDC preverification** (StackMap attributes) is done by ProGuard's
   `-microedition` mode. Output class files are version 46.0.
@@ -126,19 +145,20 @@ installs over HTTP:
 
 ```bash
 cd uploader
-python3 serve.py 8080
+python3 serve.py 8080        # or: python serve.py 8080 (Windows)
 ```
 
 On the phone:
 1. Connect the Elm to your WiFi (Settings → Connectivity → Wi-Fi).
-2. Open the web browser, go to `http://<mac-ip>:8080/ElmUploader.jad`
-   (`serve.py` prints the URL; the Mac and phone must be on the same
-   network, and macOS will ask to allow incoming connections once).
+2. Open the web browser, go to `http://<machine-ip>:8080/ElmUploader.jad`
+   (`serve.py` prints the URL; the machine and phone must be on the same
+   network, and the OS firewall may ask to allow incoming connections
+   once).
 3. The browser downloads the JAD, fetches the JAR, and prompts to install.
 4. Start it from **Menu → Organiser → Applications** (or Games).
 
-Note: install downloads come from the Mac; photo uploads go straight to
-the NFS server. Nothing needs the USB cable.
+Note: install downloads come from the machine running `serve.py`; photo
+uploads go straight to the NFS server. Nothing needs the USB cable.
 
 ## Configuring the server on the phone
 

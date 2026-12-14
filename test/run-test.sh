@@ -6,20 +6,31 @@
 #
 # Example:
 #   ./run-test.sh 192.168.1.20 /volume1/photo ~/Pictures/IMG_0001.jpg
+#
+# Works on macOS, Linux, and Git Bash on Windows (JDK lookup order:
+# JAVA_HOME, ~/.jdks, Homebrew, PATH).
 
 set -euo pipefail
 cd "$(dirname "$0")"
 
 JAVAC=""
-for c in /opt/homebrew/opt/openjdk/bin/javac /usr/local/opt/openjdk/bin/javac; do
-  if [ -x "$c" ]; then JAVAC="$c"; break; fi
-done
-[ -z "$JAVAC" ] && JAVAC="$(command -v javac || true)"
+if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
+  JAVAC="$JAVA_HOME/bin/javac"
+fi
 if [ -z "$JAVAC" ]; then
-  echo "error: no javac — brew install openjdk" >&2
+  for c in "$HOME"/.jdks/*/bin/javac \
+           /opt/homebrew/opt/openjdk/bin/javac \
+           /usr/local/opt/openjdk/bin/javac; do
+    if [ -x "$c" ]; then JAVAC="$c"; break; fi
+  done
+fi
+if [ -z "$JAVAC" ]; then
+  JAVAC="$(command -v javac || true)"
+fi
+if [ -z "$JAVAC" ]; then
+  echo "error: no javac — install a JDK (e.g. Temurin 21) and set JAVA_HOME" >&2
   exit 1
 fi
-
 JAVA="$(dirname "$JAVAC")/java"
 
 rm -rf classes && mkdir -p classes

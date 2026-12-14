@@ -665,7 +665,7 @@ def main(outdir):
     for rel, body in STUBS.items():
         path = os.path.join(outdir, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(body.lstrip())
         count += 1
     print("wrote %d stub files under %s" % (count, outdir))

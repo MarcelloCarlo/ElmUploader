@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-serve.py — Mac-side companion for the ElmUploader MIDlet.
+serve.py — companion server for the ElmUploader MIDlet (macOS, Linux,
+Windows — standard library only).
 
 Two jobs, both over plain HTTP on your LAN (the Elm's browser handles both):
 
   1. Install the app:    GET  /ElmUploader.jad  -> phone prompts to install
   2. Receive uploads:    POST /upload?name=X    -> saved to ./uploads/
 
-Run it, find your Mac's IP (it prints one), then on the Elm's browser open:
-    http://<mac-ip>:8080/ElmUploader.jad
+Run it, find your machine's IP (it prints one), then on the Elm's browser
+open:
+    http://<machine-ip>:8080/ElmUploader.jad
 
 Usage:  python3 serve.py [port]        (default 8080)
 Zero dependencies: standard library only.
