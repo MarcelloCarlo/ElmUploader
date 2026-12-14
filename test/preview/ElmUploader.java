@@ -2,7 +2,8 @@ import java.util.Vector;
 
 /**
  * Compile-time stand-in for the ElmUploader MIDlet in desktop tests.
- * Only the surface Worker touches. Development only; never shipped.
+ * Serves both the Worker compile tests (full surface) and the GridPreview
+ * harness (constructor with paths). Development only; never shipped.
  */
 public class ElmUploader {
 
@@ -12,6 +13,15 @@ public class ElmUploader {
     private LongList dates = new LongList();
     private boolean stopRequested = false;
     private boolean busy = false;
+
+    /** GridPreview harness constructor. */
+    public ElmUploader(Vector paths) {
+        this.paths = paths;
+    }
+
+    /** Worker compile-test constructor. */
+    public ElmUploader() {
+    }
 
     Vector getPaths() { return paths; }
     Vector getSent() { return sent; }
