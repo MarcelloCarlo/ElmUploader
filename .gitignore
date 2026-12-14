@@ -6,3 +6,6 @@
 /midlet/stubs/midp-stubs.jar
 /test/classes/
 /test/preview-classes/
+
+certs/
+__pycache__/
