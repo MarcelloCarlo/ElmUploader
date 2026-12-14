@@ -70,7 +70,6 @@ public class ElmUploader extends MIDlet implements CommandListener {
     private Command clearSentCmd = new Command("Clear sent list", Command.SCREEN, 4);
     private Command logCmd       = new Command("Log", Command.SCREEN, 5);
     private Command logBackCmd   = new Command("Back", Command.BACK, 1);
-    private Command probeCmd     = new Command("Probe TLS", Command.SCREEN, 3);
 
     // ------------------------------------------------------------------
     // State
@@ -194,7 +193,6 @@ public class ElmUploader extends MIDlet implements CommandListener {
         settingsForm.addCommand(testCmd);
         settingsForm.addCommand(backCmd);
         settingsForm.addCommand(clearSentCmd);
-        settingsForm.addCommand(probeCmd);
         settingsForm.setCommandListener(this);
 
         // No separate upload screen: uploads run "minimized" — progress
@@ -400,89 +398,7 @@ public class ElmUploader extends MIDlet implements CommandListener {
                 display.setCurrent(grid);
                 showAlert(grid, "Sent list cleared",
                         "All files will upload again.", false);
-            } else if (c == probeCmd) {
-                saveSettings();
-                runCapProbe();
             }
-        }
-    }
-
-    /**
-     * TLS capability probe (CapProbe): runs on its own thread (the
-     * HttpsConnection attempt blocks), reports via Alert + Log, and
-     * pushes the report to serve.py /report when a JAD URL is known.
-     */
-    private void runCapProbe() {
-        if (busy) {
-            showAlert(settingsForm, "Busy", "Try again when idle.", true);
-            return;
-        }
-        busy = true;
-        headerStatus("probing TLS…");
-        Thread t = new Thread(new Runnable() {
-            public void run() {
-                String summary = "";
-                try {
-                    CapProbe probe = new CapProbe(ElmUploader.this);
-                    summary = probe.run();
-                    Log.add("probe: " + summary);
-                } catch (Throwable th) {
-                    summary = "probe failed: " + Log.describe(th);
-                    Log.add("probe: error - " + summary);
-                }
-                final String result = summary;
-                runUi(new Runnable() {
-                    public void run() {
-                        busy = false;
-                        headerStatus(null);
-                        showAlert(settingsForm, "TLS probe",
-                                result + "\n\nDetails are in Log; the "
-                                + "report was pushed to serve.py.", false);
-                    }
-                });
-                pushReportToServer(result);
-            }
-        });
-        t.start();
-    }
-
-    /** Best-effort POST of the probe report to serve.py /report. */
-    private void pushReportToServer(String text) {
-        String url = jadHttpUrl;
-        if (url == null || url.length() == 0) {
-            return;
-        }
-        try {
-            int slash = url.indexOf('/', 8);
-            String base = slash > 0 ? url.substring(0, slash) : url;
-            String reportUrl = base + "/report";
-            javax.microedition.io.HttpConnection hc = null;
-            java.io.OutputStream os = null;
-            try {
-                hc = (javax.microedition.io.HttpConnection)
-                        javax.microedition.io.Connector.open(reportUrl);
-                hc.setRequestMethod(javax.microedition.io.HttpConnection.POST);
-                hc.setRequestProperty("Content-Type", "text/plain");
-                os = hc.openOutputStream();
-                os.write(text.getBytes());
-                os.flush();
-                hc.getResponseCode();   // fire the request
-            } finally {
-                if (os != null) {
-                    try {
-                        os.close();
-                    } catch (Throwable t2) {
-                    }
-                }
-                if (hc != null) {
-                    try {
-                        hc.close();
-                    } catch (Throwable t2) {
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            Log.add("probe: report push failed - " + Log.describe(t));
         }
     }
 
