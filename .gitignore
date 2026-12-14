@@ -1,0 +1,7 @@
+# Build outputs
+/midlet/build/
+/midlet/bin/*.jad
+/midlet/bin/*.jar
+/midlet/stubs/classes/
+/midlet/stubs/midp-stubs.jar
+/test/classes/
