@@ -670,7 +670,6 @@ public class ElmUploader extends MIDlet implements CommandListener {
         }
         runUi(new Runnable() {
             public void run() {
-                grid.setUploadProgress(-1);
                 grid.setHeaderText("Elm Uploader", "");
                 showAlert(grid, "Internal error",
                         "Mode " + String.valueOf(mode) + " stopped: " + what
@@ -710,7 +709,6 @@ public class ElmUploader extends MIDlet implements CommandListener {
         runUi(new Runnable() {
             public void run() {
                 grid.addCommand(stopCmd);   // available while a transfer runs
-                grid.setUploadProgress(0);
                 grid.setHeaderText("Elm Uploader",
                         "uploading 0/" + String.valueOf(count));
             }
@@ -722,7 +720,6 @@ public class ElmUploader extends MIDlet implements CommandListener {
                         final long bytes, final long totalBytes) {
         runUi(new Runnable() {
             public void run() {
-                grid.setUploadProgress(percent);
                 grid.setHeaderText("Elm Uploader",
                         "uploading " + String.valueOf(fileIndex + 1) + "/"
                         + String.valueOf(fileCount) + ": " + name);
@@ -740,7 +737,6 @@ public class ElmUploader extends MIDlet implements CommandListener {
                 grid.refreshSent(computeSentFlags());
                 grid.clearSelection();
                 grid.removeCommand(stopCmd);
-                grid.setUploadProgress(-1);
                 grid.setHeaderText("Elm Uploader", "");
                 // Manual uploads always report; auto-syncs stay quiet
                 // unless something failed.
